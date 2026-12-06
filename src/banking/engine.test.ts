@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { INITIAL_BANKING_STATE } from './seed';
 import {
   addPayee,
+  buildTransferReceipt,
   calculateTotalLiquidityGbp,
   convertCurrency,
   executeFxConversion,
   executeTransfer,
   filterTransactions,
   formatCurrency,
+  generateReceiptText,
   generateStatementCsv,
   toggleCardFreeze,
   updateCardControls,
@@ -168,4 +170,44 @@ test('addPayee and generateStatementCsv produce valid outputs', () => {
   );
   assert.ok(csv.startsWith('Date,Account,Merchant,Reference,Category,Direction,Amount,Currency,Status'));
   assert.ok(csv.includes('British Airways Executive'));
+});
+
+test('buildTransferReceipt and generateReceiptText format payee and FX receipt details', () => {
+  const fixedDate = new Date('2026-12-06T09:45:12.345Z');
+  const input = {
+    fromAccountId: 'acc-premier-current',
+    destinationType: 'payee' as const,
+    payeeId: 'payee-sarah-hk',
+    amount: 500,
+    reference: 'December Allowance',
+  };
+  const receipt = buildTransferReceipt(INITIAL_BANKING_STATE, input, fixedDate);
+  const nextState = executeTransfer(INITIAL_BANKING_STATE, input, '2026-12-06');
+  const updatedSrc = nextState.accounts.find((a) => a.id === 'acc-premier-current')!;
+
+  assert.equal(receipt.receiptReference, 'HSBC-GT-20261206-312345');
+  assert.equal(receipt.paymentMethod, 'HSBC Global Transfer');
+  assert.equal(receipt.sentAmount, 500);
+  assert.equal(receipt.sentCurrency, 'GBP');
+  assert.equal(receipt.creditedCurrency, 'HKD');
+  assert.equal(receipt.creditedAmount, convertCurrency(500, 'GBP', 'HKD', INITIAL_BANKING_STATE.fxRatesPerGbp));
+  assert.equal(receipt.updatedSourceBalance, 48120.45);
+  assert.equal(receipt.updatedSourceBalance, updatedSrc.balance);
+  assert.equal(receipt.recipientName, 'Sarah Chen');
+
+  const beforeLiq = calculateTotalLiquidityGbp(
+    INITIAL_BANKING_STATE.accounts,
+    INITIAL_BANKING_STATE.fxRatesPerGbp
+  );
+  const afterLiq = calculateTotalLiquidityGbp(
+    nextState.accounts,
+    nextState.fxRatesPerGbp
+  );
+  assert.equal(Math.round((beforeLiq.netLiquidityGbp - afterLiq.netLiquidityGbp) * 100), 50000);
+
+  const text = generateReceiptText(receipt);
+  assert.ok(text.includes('HSBC UK - PREMIER ELECTRONIC PAYMENT RECEIPT'));
+  assert.ok(text.includes('HSBC-GT-20261206-312345'));
+  assert.ok(text.includes('December Allowance'));
+  assert.ok(text.includes('Sarah Chen'));
 });

@@ -11,6 +11,17 @@
   --color-hsbc-surface: #FFFFFF;
   --color-hsbc-canvas: #F7F7F7;
   --color-hsbc-border: #E5E5E5;
+  --animate-login-progress: login-progress 3s linear forwards;
+  --animate-transfer-progress: login-progress 7s linear forwards;
+}
+
+@keyframes login-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @layer base {

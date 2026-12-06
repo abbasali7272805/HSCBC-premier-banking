@@ -114,6 +114,27 @@ export interface TransferInput {
   reference: string;
 }
 
+export interface TransferReceipt {
+  receiptReference: string;
+  statusLabel: string;
+  timestampLabel: string;
+  paymentMethod: string;
+  senderName: string;
+  fromAccountName: string;
+  fromAccountDetails: string;
+  recipientName: string;
+  recipientBank: string;
+  recipientDetails: string;
+  sentAmount: number;
+  sentCurrency: CurrencyCode;
+  creditedAmount: number;
+  creditedCurrency: CurrencyCode;
+  fxRateUsed?: number;
+  feeLabel: string;
+  reference: string;
+  updatedSourceBalance: number;
+}
+
 export interface FxSwapInput {
   fromCurrency: CurrencyCode;
   toCurrency: CurrencyCode;

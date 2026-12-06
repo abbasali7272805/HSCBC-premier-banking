@@ -10,6 +10,7 @@ import type {
   Transaction,
   TransactionFilters,
   TransferInput,
+  TransferReceipt,
 } from './types';
 
 const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
@@ -490,4 +491,159 @@ export function generateStatementCsv(account: Account, transactions: Transaction
       ]),
   ];
   return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+}
+
+function formatReceiptTimestamp(date: Date): string {
+  const datePart = date.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timePart = date.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  return `${datePart}, ${timePart}`;
+}
+
+export function buildTransferReceipt(
+  state: BankingState,
+  input: TransferInput,
+  now: Date = new Date()
+): TransferReceipt {
+  const check = validateTransfer(state, input);
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+
+  const fromAccount = state.accounts.find((a) => a.id === input.fromAccountId)!;
+  const sentAmount = roundMoney(input.amount);
+  const ref = input.reference.trim();
+  const updatedSourceBalance = roundMoney(fromAccount.balance - sentAmount);
+  const stampDate = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const suffix = String(now.getTime()).slice(-6);
+
+  if (input.destinationType === 'internal') {
+    const toAccount = state.accounts.find((a) => a.id === input.toAccountId)!;
+    const isCrossCurrency = fromAccount.currency !== toAccount.currency;
+    const creditedAmount = convertCurrency(
+      sentAmount,
+      fromAccount.currency,
+      toAccount.currency,
+      state.fxRatesPerGbp
+    );
+    const fxRateUsed = isCrossCurrency
+      ? getFxRate(fromAccount.currency, toAccount.currency, state.fxRatesPerGbp)
+      : undefined;
+
+    return {
+      receiptReference: `HSBC-INT-${stampDate}-${suffix}`,
+      statusLabel: 'Payment Sent Successfully',
+      timestampLabel: formatReceiptTimestamp(now),
+      paymentMethod: 'HSBC Internal Account Transfer',
+      senderName: state.profileName,
+      fromAccountName: `${fromAccount.shortName} · ${fromAccount.accountNumberMasked}`,
+      fromAccountDetails: fromAccount.sortCodeOrSwift,
+      recipientName: toAccount.name,
+      recipientBank: 'HSBC UK Bank plc',
+      recipientDetails: `${toAccount.sortCodeOrSwift} · ${toAccount.accountNumberMasked}`,
+      sentAmount,
+      sentCurrency: fromAccount.currency,
+      creditedAmount,
+      creditedCurrency: toAccount.currency,
+      fxRateUsed,
+      feeLabel: '£0.00 (Premier)',
+      reference: ref,
+      updatedSourceBalance,
+    };
+  }
+
+  const payee = state.payees.find((p) => p.id === input.payeeId)!;
+  const isCrossCurrency = fromAccount.currency !== payee.currency;
+  const creditedAmount = convertCurrency(
+    sentAmount,
+    fromAccount.currency,
+    payee.currency,
+    state.fxRatesPerGbp
+  );
+  const fxRateUsed = isCrossCurrency
+    ? getFxRate(fromAccount.currency, payee.currency, state.fxRatesPerGbp)
+    : undefined;
+
+  const prefix =
+    payee.category === 'Domestic'
+      ? 'FP'
+      : payee.category === 'Global HSBC'
+        ? 'GT'
+        : 'SW';
+
+  const paymentMethod =
+    payee.category === 'Domestic'
+      ? 'UK Faster Payments Service'
+      : payee.category === 'Global HSBC'
+        ? 'HSBC Global Transfer'
+        : 'International Wire (SWIFT)';
+
+  return {
+    receiptReference: `HSBC-${prefix}-${stampDate}-${suffix}`,
+    statusLabel: 'Payment Sent Successfully',
+    timestampLabel: formatReceiptTimestamp(now),
+    paymentMethod,
+    senderName: state.profileName,
+    fromAccountName: `${fromAccount.shortName} · ${fromAccount.accountNumberMasked}`,
+    fromAccountDetails: fromAccount.sortCodeOrSwift,
+    recipientName: payee.name,
+    recipientBank: payee.bankName,
+    recipientDetails: `${payee.accountIdentifier} · ${payee.country}`,
+    sentAmount,
+    sentCurrency: fromAccount.currency,
+    creditedAmount,
+    creditedCurrency: payee.currency,
+    fxRateUsed,
+    feeLabel: '£0.00 (Premier)',
+    reference: ref,
+    updatedSourceBalance,
+  };
+}
+
+export function generateReceiptText(receipt: TransferReceipt): string {
+  const lines = [
+    'HSBC UK - PREMIER ELECTRONIC PAYMENT RECEIPT',
+    '================================================',
+    `Status:             ${receipt.statusLabel}`,
+    `Receipt Reference:  ${receipt.receiptReference}`,
+    `Date & Time:        ${receipt.timestampLabel}`,
+    `Payment Method:     ${receipt.paymentMethod}`,
+    '------------------------------------------------',
+    `Amount Sent:        ${formatCurrency(receipt.sentAmount, receipt.sentCurrency)}`,
+  ];
+
+  if (receipt.sentCurrency !== receipt.creditedCurrency) {
+    lines.push(
+      `Recipient Credited: ${formatCurrency(receipt.creditedAmount, receipt.creditedCurrency)}`
+    );
+    if (receipt.fxRateUsed !== undefined) {
+      lines.push(
+        `Applied FX Rate:    1 ${receipt.sentCurrency} = ${receipt.fxRateUsed} ${receipt.creditedCurrency}`
+      );
+    }
+  }
+
+  lines.push(
+    `Transfer Fee:       ${receipt.feeLabel}`,
+    '------------------------------------------------',
+    `From Account:       ${receipt.fromAccountName}`,
+    `Account Details:    ${receipt.senderName} (${receipt.fromAccountDetails})`,
+    `To Recipient:       ${receipt.recipientName}`,
+    `Recipient Bank:     ${receipt.recipientBank}`,
+    `Recipient Details:  ${receipt.recipientDetails}`,
+    `Payment Reference:  ${receipt.reference}`,
+    `Remaining Balance:  ${formatCurrency(receipt.updatedSourceBalance, receipt.sentCurrency)}`,
+    '================================================',
+    'Client-side HSBC Premier UI simulation receipt.'
+  );
+
+  return lines.join('\n');
 }

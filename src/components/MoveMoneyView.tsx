@@ -1,10 +1,12 @@
-import { ArrowRight, CheckCircle2, Plus, Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ArrowRight, CheckCircle2, FileText, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  buildTransferReceipt,
+  calculateTotalLiquidityGbp,
   convertCurrency,
   formatCurrency,
-  getAvailableBalance,
   getFxRate,
+  roundMoney,
   validateTransfer,
 } from '../banking/engine';
 import type {
@@ -13,7 +15,11 @@ import type {
   Payee,
   StandingOrder,
   TransferInput,
+  TransferReceipt,
 } from '../banking/types';
+import { PaymentReceiptModal, TransferProcessingModal } from './PaymentReceiptModal';
+
+const TRANSFER_PROCESSING_MS = 7000;
 
 interface MoveMoneyViewProps {
   state: BankingState;
@@ -47,6 +53,22 @@ export function MoveMoneyView({
   const [reference, setReference] = useState<string>('');
   const [transferError, setTransferError] = useState<string>('');
   const [transferReceipt, setTransferReceipt] = useState<string>('');
+  const [lastReceipt, setLastReceipt] = useState<TransferReceipt | null>(null);
+  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState<boolean>(false);
+  const [pendingTransfer, setPendingTransfer] = useState<{
+    amount: number;
+    currency: CurrencyCode;
+    recipientName: string;
+  } | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   // Add Payee Form
   const [newPayeeName, setNewPayeeName] = useState('');
@@ -66,10 +88,15 @@ export function MoveMoneyView({
   const [soRef, setSoRef] = useState('');
   const [soError, setSoError] = useState('');
 
-  const fromAcc = state.accounts.find((a) => a.id === fromId);
+  const sourceAccounts = state.accounts.filter((a) => a.type !== 'credit');
+  const fromAcc = sourceAccounts.find((a) => a.id === fromId) ?? sourceAccounts[0];
   const toAcc = state.accounts.find((a) => a.id === toAccountId);
   const selectedPayee = state.payees.find((p) => p.id === payeeId);
   const parsedAmount = Number.parseFloat(amountStr) || 0;
+  const liquidity = calculateTotalLiquidityGbp(state.accounts, state.fxRatesPerGbp);
+  const projectedRemaining = fromAcc
+    ? roundMoney(fromAcc.balance - (parsedAmount > 0 ? parsedAmount : 0))
+    : 0;
 
   const targetCurrency: CurrencyCode =
     destType === 'internal'
@@ -81,6 +108,7 @@ export function MoveMoneyView({
 
   const handleSubmitTransfer = (e: FormEvent) => {
     e.preventDefault();
+    if (pendingTransfer) return;
     setTransferError('');
     setTransferReceipt('');
 
@@ -99,19 +127,33 @@ export function MoveMoneyView({
       return;
     }
 
-    onExecuteTransfer(input);
     const targetName =
       destType === 'internal'
         ? toAcc?.shortName ?? 'Destination Account'
         : selectedPayee?.name ?? 'Payee';
-    setTransferReceipt(
-      `Transfer of ${formatCurrency(
-        input.amount,
-        fromAcc?.currency ?? 'GBP'
-      )} to ${targetName} completed.`
-    );
-    setAmountStr('');
-    setReference('');
+    const sourceCurrency = fromAcc?.currency ?? 'GBP';
+
+    setPendingTransfer({
+      amount: input.amount,
+      currency: sourceCurrency,
+      recipientName: targetName,
+    });
+
+    timerRef.current = window.setTimeout(() => {
+      const receipt = buildTransferReceipt(state, input);
+      onExecuteTransfer(input);
+      setTransferReceipt(
+        `Transfer of ${formatCurrency(
+          input.amount,
+          sourceCurrency
+        )} to ${targetName} completed.`
+      );
+      setLastReceipt(receipt);
+      setPendingTransfer(null);
+      setIsReceiptModalOpen(true);
+      setAmountStr('');
+      setReference('');
+    }, TRANSFER_PROCESSING_MS);
   };
 
   const handleAddPayeeSubmit = (e: FormEvent) => {
@@ -252,13 +294,35 @@ export function MoveMoneyView({
                   onChange={(e) => setFromId(e.target.value)}
                   className="w-full px-3 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-[#111111]"
                 >
-                  {state.accounts.map((acc) => (
+                  {sourceAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} · Available{' '}
-                      {formatCurrency(getAvailableBalance(acc), acc.currency)}
+                      {acc.shortName} · {acc.accountNumberMasked} ·{' '}
+                      {formatCurrency(acc.balance, acc.currency)}
                     </option>
                   ))}
                 </select>
+                {fromAcc && (
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 tabular-nums">
+                    <span>
+                      Dashboard balance:{' '}
+                      <span className="font-mono font-semibold text-neutral-900">
+                        {formatCurrency(fromAcc.balance, fromAcc.currency)}
+                      </span>
+                    </span>
+                    {parsedAmount > 0 && (
+                      <span>
+                        After transfer:{' '}
+                        <span
+                          className={`font-mono font-semibold ${
+                            projectedRemaining < 0 ? 'text-[#B91C1C]' : 'text-neutral-900'
+                          }`}
+                        >
+                          {formatCurrency(projectedRemaining, fromAcc.currency)}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {destType === 'internal' ? (
@@ -277,7 +341,8 @@ export function MoveMoneyView({
                   >
                     {state.accounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name} ({formatCurrency(acc.balance, acc.currency)})
+                        {acc.shortName} · {acc.accountNumberMasked} ·{' '}
+                        {formatCurrency(acc.balance, acc.currency)}
                       </option>
                     ))}
                   </select>
@@ -384,49 +449,109 @@ export function MoveMoneyView({
                     <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>{transferReceipt}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={onViewLedger}
-                    className="font-semibold underline hover:text-emerald-950"
-                  >
-                    View in Ledger
-                  </button>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {lastReceipt && (
+                      <button
+                        type="button"
+                        onClick={() => setIsReceiptModalOpen(true)}
+                        className="inline-flex items-center gap-1 font-semibold underline hover:text-emerald-950"
+                      >
+                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>View Receipt Slip</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onViewLedger}
+                      className="font-semibold underline hover:text-emerald-950"
+                    >
+                      View in Ledger
+                    </button>
+                  </div>
                 </div>
               )}
 
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#DB0011] hover:bg-[#B8000E] rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#111111]"
+                disabled={pendingTransfer !== null}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#DB0011] hover:bg-[#B8000E] disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#111111]"
               >
-                <span>Confirm &amp; Send Payment</span>
+                <span>
+                  {pendingTransfer ? 'Processing Payment...' : 'Confirm & Send Payment'}
+                </span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
           </section>
 
-          {/* Transfer Guidance Summary */}
-          <aside className="lg:col-span-5 bg-white border border-neutral-200 rounded-xl p-6 space-y-4">
-            <h3 className="font-display text-base font-semibold text-neutral-900">
-              Premier Transfer Limits &amp; Clearing
-            </h3>
-            <dl className="divide-y divide-neutral-200 text-sm">
-              <div className="py-3 flex justify-between gap-4">
-                <dt className="text-neutral-600">UK Faster Payments Limit</dt>
-                <dd className="font-mono font-semibold text-neutral-900 tabular-nums">
-                  £100,000 / day
-                </dd>
-              </div>
-              <div className="py-3 flex justify-between gap-4">
-                <dt className="text-neutral-600">HSBC Global Transfer Fee</dt>
-                <dd className="font-mono font-semibold text-emerald-700 tabular-nums">
-                  £0.00 Premier
-                </dd>
-              </div>
-              <div className="py-3 flex justify-between gap-4">
-                <dt className="text-neutral-600">Clearing Window</dt>
-                <dd className="font-medium text-neutral-900">Instant (24/7)</dd>
-              </div>
-            </dl>
+          {/* Live Balance & Transfer Guidance Summary */}
+          <aside className="lg:col-span-5 bg-white border border-neutral-200 rounded-xl p-6 space-y-5">
+            <div>
+              <h3 className="font-display text-base font-semibold text-neutral-900">
+                Account &amp; Dashboard Balance
+              </h3>
+              <dl className="mt-3 divide-y divide-neutral-200 text-sm">
+                <div className="py-3 flex justify-between gap-4">
+                  <dt className="text-neutral-600">
+                    {fromAcc
+                      ? `${fromAcc.shortName} · ${fromAcc.accountNumberMasked}`
+                      : 'From Account Balance'}
+                  </dt>
+                  <dd
+                    data-testid="move-money-from-balance"
+                    className="font-mono font-semibold text-neutral-900 tabular-nums"
+                  >
+                    {fromAcc ? formatCurrency(fromAcc.balance, fromAcc.currency) : '£0.00'}
+                  </dd>
+                </div>
+                <div className="py-3 flex justify-between gap-4">
+                  <dt className="text-neutral-600">Remaining After Transfer</dt>
+                  <dd
+                    data-testid="move-money-projected-remaining"
+                    className={`font-mono font-semibold tabular-nums ${
+                      projectedRemaining < 0 ? 'text-[#B91C1C]' : 'text-neutral-900'
+                    }`}
+                  >
+                    {fromAcc
+                      ? formatCurrency(projectedRemaining, fromAcc.currency)
+                      : '£0.00'}
+                  </dd>
+                </div>
+                <div className="py-3 flex justify-between gap-4">
+                  <dt className="text-neutral-600">Dashboard Net Position (GBP)</dt>
+                  <dd
+                    data-testid="move-money-net-liquidity"
+                    className="font-mono font-semibold text-neutral-900 tabular-nums"
+                  >
+                    {formatCurrency(liquidity.netLiquidityGbp, 'GBP')}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="pt-2 border-t border-neutral-200">
+              <h4 className="font-display text-sm font-semibold text-neutral-900">
+                Premier Transfer Limits &amp; Clearing
+              </h4>
+              <dl className="mt-2 divide-y divide-neutral-200 text-sm">
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-neutral-600">UK Faster Payments Limit</dt>
+                  <dd className="font-mono font-semibold text-neutral-900 tabular-nums">
+                    £100,000 / day
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-neutral-600">HSBC Global Transfer Fee</dt>
+                  <dd className="font-mono font-semibold text-emerald-700 tabular-nums">
+                    £0.00 Premier
+                  </dd>
+                </div>
+                <div className="py-2.5 flex justify-between gap-4">
+                  <dt className="text-neutral-600">Clearing Window</dt>
+                  <dd className="font-medium text-neutral-900">Instant (24/7)</dd>
+                </div>
+              </dl>
+            </div>
           </aside>
         </div>
       )}
@@ -804,6 +929,20 @@ export function MoveMoneyView({
             </form>
           </section>
         </div>
+      )}
+      {pendingTransfer && (
+        <TransferProcessingModal
+          amount={pendingTransfer.amount}
+          currency={pendingTransfer.currency}
+          recipientName={pendingTransfer.recipientName}
+        />
+      )}
+      {isReceiptModalOpen && lastReceipt && (
+        <PaymentReceiptModal
+          receipt={lastReceipt}
+          onClose={() => setIsReceiptModalOpen(false)}
+          onViewLedger={onViewLedger}
+        />
       )}
     </div>
   );

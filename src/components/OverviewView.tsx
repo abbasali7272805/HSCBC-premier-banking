@@ -341,7 +341,8 @@ export function OverviewView({
                     .filter((a) => a.type !== 'credit')
                     .map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.shortName} ({formatCurrency(acc.balance, acc.currency)})
+                        {acc.shortName} · {acc.accountNumberMasked} ·{' '}
+                        {formatCurrency(acc.balance, acc.currency)}
                       </option>
                     ))}
                 </select>

@@ -5,6 +5,7 @@ import {
   Globe,
   LayoutDashboard,
   ListOrdered,
+  LogOut,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface SidebarProps {
   clientTier: string;
   clientId: string;
   onResetDemo: () => void;
+  onSignOut: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -46,6 +48,7 @@ export function Sidebar({
   clientTier,
   clientId,
   onResetDemo,
+  onSignOut,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -129,14 +132,24 @@ export function Sidebar({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onResetDemo}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#DB0011]"
-        >
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Reset Demo Data</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onResetDemo}
+            className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#DB0011]"
+          >
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Reset Data</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#DB0011]"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        </div>
 
         <p className="px-2 text-[11px] leading-relaxed text-neutral-500">
           Interactive banking simulation. Balances and actions persist locally in your browser.

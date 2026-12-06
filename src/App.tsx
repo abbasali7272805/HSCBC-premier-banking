@@ -23,6 +23,7 @@ import { AccountsView } from './components/AccountsView';
 import { CardsView } from './components/CardsView';
 import { GlobalFxView } from './components/GlobalFxView';
 import { HsbcMark } from './components/HsbcMark';
+import { LoginView } from './components/LoginView';
 import { MoveMoneyView } from './components/MoveMoneyView';
 import { OverviewView } from './components/OverviewView';
 import { Sidebar, type NavSection } from './components/Sidebar';
@@ -85,7 +86,16 @@ function loadInitialState(): BankingState {
   return INITIAL_BANKING_STATE;
 }
 
+function shouldAutostart(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(shouldAutostart);
   const [state, setState] = useState<BankingState>(loadInitialState);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
@@ -154,6 +164,16 @@ export default function App() {
     setActiveSection('overview');
   };
 
+  const handleSignOut = () => {
+    setIsAuthenticated(false);
+    setMobileMenuOpen(false);
+    setActiveSection('overview');
+  };
+
+  if (!isAuthenticated) {
+    return <LoginView onLoginSuccess={() => setIsAuthenticated(true)} />;
+  }
+
   const meta = SECTION_META[activeSection];
 
   return (
@@ -165,6 +185,7 @@ export default function App() {
         clientTier={state.clientTier}
         clientId={state.clientId}
         onResetDemo={handleResetDemo}
+        onSignOut={handleSignOut}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
