@@ -1,0 +1,6 @@
+{
+  "name": "HSBC Premier Online Banking",
+  "description": "Interactive personal and premier online banking workspace featuring multi-currency accounts, global transfers, card controls, and e-statements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
